@@ -928,7 +928,7 @@
       const action = body.action || body._action || (body.contents ? "" : body.fileId ? "base64" : body.mode === "planos" ? "planos" : "sync");
       if (!body.contents) body.action = action;
       delete body._action;
-      if (action !== "login") {
+      if (action !== "login" && action !== "auth_login") {
         if (!token) throw new Error("Inicia sesión para continuar.");
         body.token = token;
       }
@@ -2899,7 +2899,7 @@
 
       window.addEventListener("resize", applyZoom);
       if (navigator.onLine) {
-        setTimeout(() => loadFromDrive(false), 150);
+        if (currentAuthUser) setTimeout(() => loadFromDrive(false), 150);
       } else {
         setConnectionStatus(drivePlanos.length > 0 ? "Offline (caché)" : "Sin conexión", drivePlanos.length > 0 ? "bg-amber-400" : "bg-rose-400");
       }
@@ -3745,7 +3745,7 @@
         updateLocalFolderLabel();
         updateFilterDropdowns();
         render();
-        if (navigator.onLine) syncDrive(true);
+        if (navigator.onLine && currentAuthUser) syncDrive(true);
       }
 
       return {
