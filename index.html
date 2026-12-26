@@ -1009,6 +1009,8 @@
       const isAdmin = currentAuthUser.rol === "ADMIN";
       if (tabConfig) tabConfig.classList.toggle("hidden", !isAdmin);
       if (btnAdmin) btnAdmin.classList.toggle("hidden", !isAdmin);
+      const aiBtn = document.getElementById("aiScanBtn");
+      if (aiBtn) aiBtn.classList.toggle("hidden", !isAdmin);
       if (!isAdmin) switchMenuTab("planos");
     }
 
@@ -2444,9 +2446,10 @@
         return;
       }
 
-      imgEl.src = plano.id ? `https://drive.google.com/thumbnail?id=${plano.id}&sz=w4000` : plano.url;
-      imgEl.classList.remove("hidden");
+      imgEl.removeAttribute("src");
+      imgEl.classList.add("hidden");
       emptyEl.classList.add("hidden");
+      showToast("Cargando plano...");
 
       if (plano.id) {
         try {
@@ -2457,6 +2460,7 @@
             await saveImageToCache(cacheKey, proxyData.dataUrl);
             if (document.getElementById("activeSheetTitle").textContent === plano.nombre) {
               imgEl.src = proxyData.dataUrl;
+              imgEl.classList.remove("hidden");
             }
             showToast("Plano guardado en caché offline.");
           } else {
@@ -2464,7 +2468,7 @@
           }
         } catch (e) {
           console.warn("No se pudo cachear vía base64:", e);
-          showToast("No se pudo guardar offline: " + (e.message || "error de red"));
+          showToast("No se pudo cargar el plano: " + (e.message || "error de red"));
         }
       }
     }
