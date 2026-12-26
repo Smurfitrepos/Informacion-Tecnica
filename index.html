@@ -321,7 +321,7 @@
 
       <div class="space-y-1.5 pt-2 border-t border-[#2e3644]/70">
         <div class="text-[10px] font-mono uppercase tracking-wider text-slate-500 px-1">Datos y Drive</div>
-        <button id="syncDriveBtn" onclick="loadFromDrive(true)" class="w-full px-3 py-2 rounded-md bg-surface-800 hover:bg-surface-700 border border-[#2e3644] text-xs font-medium text-slate-100 flex items-center justify-between transition disabled:opacity-50">
+        <button id="syncDriveBtn" onclick="sincronizarTodo(true)" class="w-full px-3 py-2 rounded-md bg-surface-800 hover:bg-surface-700 border border-[#2e3644] text-xs font-medium text-slate-100 flex items-center justify-between transition disabled:opacity-50">
           <span id="syncDriveLabel">Sincronizar con Drive</span>
           <svg class="w-3.5 h-3.5 text-slate-400" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
             <path stroke-linecap="round" stroke-linejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/>
@@ -483,7 +483,7 @@
           <p id="lastOpenedLabel" class="text-[11px] text-slate-400 truncate">Ninguno aún</p>
         </button>
 
-        <button onclick="loadFromDrive(true)" class="p-4 rounded-lg bg-[#12161c]/85 hover:bg-surface-850 border border-[#2e3644] hover:border-slate-500 transition text-left">
+        <button onclick="sincronizarTodo(true)" class="p-4 rounded-lg bg-[#12161c]/85 hover:bg-surface-850 border border-[#2e3644] hover:border-slate-500 transition text-left">
           <div class="flex items-center gap-2 mb-1">
             <svg class="w-3.5 h-3.5 text-sky-400 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
               <path stroke-linecap="round" stroke-linejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/>
@@ -946,9 +946,31 @@
       return new Response(text, { status: res.status });
     }
 
+    let sincronizacionEnCurso = false;
+
+    // Sincroniza repuestos y planos en paralelo
+    async function sincronizarTodo(notify = false) {
+      if (sincronizacionEnCurso) return;
+      if (!navigator.onLine) return loadFromDrive(notify);
+      sincronizacionEnCurso = true;
+      if (notify) showToast("Sincronizando repuestos y planos...");
+      try {
+        const [repuestosOk, planosOk] = await Promise.all([
+          loadFromDrive(false),
+          window.PT ? window.PT.syncDrive(true) : false
+        ]);
+        const fallas = [];
+        if (!repuestosOk) fallas.push("repuestos");
+        if (!planosOk) fallas.push("planos");
+        if (fallas.length) showToast(`No se pudo sincronizar: ${fallas.join(" y ")}. Intenta de nuevo.`);
+        else if (notify) showToast("Repuestos y planos sincronizados.");
+      } finally {
+        sincronizacionEnCurso = false;
+      }
+    }
+
     function syncAfterLogin() {
-      loadFromDrive(false);
-      if (window.PT) window.PT.syncDrive(true);
+      sincronizarTodo(false);
     }
 
     function showToast(msg) {
@@ -2181,7 +2203,7 @@
         }
         setConnectionStatus(drivePlanos.length > 0 ? "Offline (caché)" : "Sin conexión", drivePlanos.length > 0 ? "bg-amber-400" : "bg-rose-400");
         if (notify) showToast("Modo offline: usando planos guardados.");
-        return;
+        return false;
       }
       if (btn) btn.disabled = true;
       if (label) label.textContent = "Sincronizando...";
@@ -2353,6 +2375,7 @@
           const xlsxMsg = downloadedXlsxCount ? ` · Excel: ${downloadedXlsxCount} procesado(s)` : "";
           showToast(`Drive sincronizado: ${drivePlanos.length} plano(s)${xlsxMsg}.`);
         }
+        return true;
       } catch (err) {
         console.error("Error sincronizando con Drive:", err);
         if (drivePlanos.length === 0) {
@@ -2366,6 +2389,7 @@
         }
         setConnectionStatus(drivePlanos.length > 0 ? "Offline (caché)" : "Sin conexión", drivePlanos.length > 0 ? "bg-amber-400" : "bg-rose-400");
         if (notify) showToast("Error Drive: " + (err.message || "sin conexión"));
+        return false;
       } finally {
         if (btn) btn.disabled = false;
         if (label) label.textContent = "Sincronizar con Drive";
@@ -2903,7 +2927,7 @@
 
       window.addEventListener("resize", applyZoom);
       if (navigator.onLine) {
-        if (currentAuthUser) setTimeout(() => loadFromDrive(false), 150);
+        if (currentAuthUser) setTimeout(() => sincronizarTodo(false), 150);
       } else {
         setConnectionStatus(drivePlanos.length > 0 ? "Offline (caché)" : "Sin conexión", drivePlanos.length > 0 ? "bg-amber-400" : "bg-rose-400");
       }
@@ -3359,15 +3383,17 @@
         const syncLbl = document.getElementById('pt-sync-status');
         if (syncLbl) syncLbl.textContent = 'Sincronizando...';
         try {
-          const data = await fetchAppsScript({ mode: 'planos' }, 30000);
+          const data = await fetchAppsScript({ mode: 'planos' }, 180000);
           if (data.error) throw new Error(data.error);
           ptState.items = data.items || [];
           ptState.lastSync = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
           saveState(); updateFilterDropdowns(); render();
           if (!silent) toast(`Planos sincronizados: ${ptState.items.length}`);
+          return true;
         } catch (err) {
           if (syncLbl) syncLbl.textContent = ptState.items.length ? `Offline · ${ptState.items.length} archivos` : 'Sin conexión';
           if (!silent) toast('Error planos: ' + err.message);
+          return false;
         }
       }
 
@@ -3776,7 +3802,6 @@
         updateLocalFolderLabel();
         updateFilterDropdowns();
         render();
-        if (navigator.onLine && currentAuthUser) syncDrive(true);
       }
 
       return {
