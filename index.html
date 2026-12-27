@@ -497,7 +497,7 @@
 
     <footer class="relative z-10 w-full px-4 py-3 text-center text-[11px] text-slate-500 font-mono border-t border-[#2e3644]/50 bg-surface-950/70 shrink-0">
       Smurfit Westrock · Área de Mantenimiento · Componentes SAP Indexados
-      <div id="appVersion" class="mt-1 text-slate-400">Versión 1.1.0 · 26-12-2026</div>
+      <div id="appVersion" class="mt-1 text-slate-400">Versión 1.1.2 · 26-12-2026</div>
     </footer>
   </section>
 
@@ -1310,50 +1310,63 @@
         });
       });
 
-      const folders = Object.keys(folderTagDB || {}).sort();
+      // Une los TAG del TAG.xlsx con los marcados en los planos
+      const registro = new Map();
+      const registrar = (folderPath, tag) => {
+        const key = `${normFolder(folderPath)}||${normKey(tag)}`;
+        if (!registro.has(key)) registro.set(key, { folderPath, tag: normKey(tag), items: [], marcados: [], planos: new Set() });
+        return registro.get(key);
+      };
+      Object.keys(folderTagDB || {}).forEach((folderPath) => {
+        Object.keys(folderTagDB[folderPath] || {}).forEach((tag) => {
+          registrar(folderPath, tag).items.push(...(folderTagDB[folderPath][tag] || []));
+        });
+      });
+      (drivePlanos || []).forEach((plano) => {
+        (plano.hotspots || []).forEach((hs) => {
+          if (!normKey(hs.tag)) return;
+          const reg = registrar(plano.subcarpeta || "", hs.tag);
+          reg.planos.add(plano.nombre);
+          if (!reg.marcados.length && Array.isArray(hs.items)) reg.marcados = hs.items;
+        });
+      });
+
+      const tiene = (v) => Boolean(v) && v !== "—";
       const rows = [];
-
-      folders.forEach((folderPath) => {
-        const tagsObj = folderTagDB[folderPath] || {};
-        const fKey = normFolder(folderPath);
-        Object.keys(tagsObj).sort().forEach((tag) => {
-          const items = Array.isArray(tagsObj[tag]) ? tagsObj[tag] : [];
-          const tKey = normKey(tag);
+      [...registro.values()]
+        .sort((x, y) => x.folderPath.localeCompare(y.folderPath) || x.tag.localeCompare(y.tag, undefined, { numeric: true }))
+        .forEach((reg) => {
+          const fKey = normFolder(reg.folderPath);
+          let items = reg.items;
+          if (!items.length) items = resolveTagItems(reg.tag, reg.folderPath);
+          if (!items.length) items = reg.marcados;
+          if (!items.length) items = [{}];
           items.forEach((item) => {
-            let effective = item;
-            let missingSap = !item.sap || item.sap === "—" || !item.ubic || item.ubic === "Pendiente cruce SAP";
-
-            if (missingSap) {
-              const samKey = [...samVariants(item.sam), normKey(item.sam)].map((k) => hotspotSapBySam[k]).find(Boolean);
-              const fallback = hotspotSapByFolderTag[`${fKey}||${tKey}`] || samKey;
-              if (fallback) {
-                effective = {
-                  ...item,
-                  sap: fallback.sap || item.sap,
-                  ubic: fallback.ubic || item.ubic,
-                  stock: fallback.stock ?? item.stock,
-                  desc: fallback.desc || item.desc,
-                  folio: (item.folio && item.folio !== "—") ? item.folio : (fallback.folio || "—")
-                };
-                missingSap = false;
-              }
+            let e = item;
+            if (!tiene(e.sap)) {
+              const porSam = samVariants(item.sam).map((k) => hotspotSapBySam[k]).find(Boolean);
+              const alt = porSam || (!tiene(item.sam) && hotspotSapByFolderTag[`${fKey}||${reg.tag}`]);
+              if (alt) e = { ...item, sam: tiene(item.sam) ? item.sam : alt.sam, sap: alt.sap, ubic: alt.ubic, stock: alt.stock, desc: alt.desc };
             }
-
-            const cleanDesc = (effective.desc && !/^Cargado desde (Drive|.*xlsx)/i.test(effective.desc)) ? effective.desc : "";
+            const conSap = tiene(e.sap);
+            const conUbic = conSap && tiene(e.ubic) && e.ubic !== "Pendiente cruce SAP";
+            const estado = conSap ? "OK"
+              : tiene(e.sam) ? "ADVERTENCIA: sin número SAP"
+              : "ADVERTENCIA: sin número de parte ni SAP";
             rows.push({
-              "Carpeta": folderPath === "__GLOBAL__" ? "(Global)" : (folderPath || "(Raíz)"),
-              "TAG": tag,
-              "N° Parte (SAM)": effective.sam || "—",
-              "Código SAP": effective.sap || "—",
-              "Ubicación Bodega": missingSap ? "—" : (effective.ubic || "—"),
-              "Stock": missingSap ? 0 : (Number(effective.stock) || 0),
-              "Estado SAP": missingSap ? "SIN CRUCE SAP" : "OK",
-              "Folio / Página": effective.folio || "—",
-              "Descripción": cleanDesc
+              "Carpeta": reg.folderPath === "__GLOBAL__" ? "(Global)" : (reg.folderPath || "(Raíz)"),
+              "TAG": reg.tag,
+              "Plano": [...reg.planos].join(", ") || "No marcado en plano",
+              "N° de Parte": tiene(e.sam) ? e.sam : "SIN NÚMERO DE PARTE",
+              "N° SAP": conSap ? e.sap : "SIN NÚMERO SAP",
+              "Estado": estado,
+              "Ubicación Bodega": conUbic ? e.ubic : "—",
+              "Stock": conSap ? (Number(e.stock) || 0) : "—",
+              "Folio / Página": e.folio || "—",
+              "Descripción": /^Cargado desde/i.test(e.desc || "") ? "" : (e.desc || "")
             });
           });
         });
-      });
 
       if (rows.length === 0) {
         showToast("No hay TAGs cargados en memoria para exportar. Sincroniza con Drive primero.");
@@ -1362,8 +1375,8 @@
 
       const ws = XLSX.utils.json_to_sheet(rows);
       ws["!cols"] = [
-        { wch: 36 }, { wch: 12 }, { wch: 18 }, { wch: 14 },
-        { wch: 18 }, { wch: 8  }, { wch: 16 }, { wch: 14 }, { wch: 42 }
+        { wch: 36 }, { wch: 12 }, { wch: 36 }, { wch: 22 }, { wch: 18 },
+        { wch: 40 }, { wch: 18 }, { wch: 8 }, { wch: 14 }, { wch: 42 }
       ];
       const wb = XLSX.utils.book_new();
       XLSX.utils.book_append_sheet(wb, ws, "Inventario_TAGs");
@@ -1371,8 +1384,9 @@
       const fileName = `inventario_tags_auditoria_${dateStr}.xlsx`;
       XLSX.writeFile(wb, fileName);
 
-      const sinCruce = rows.filter(r => r["Estado SAP"] === "SIN CRUCE SAP").length;
-      showToast(`Inventario generado: ${rows.length} registro(s) (${sinCruce} sin cruce SAP).`);
+      const sinCruce = rows.filter(r => r["Estado"] !== "OK").length;
+      const faltan = _lastSyncDebug ? _lastSyncDebug.xlsxRecibidos - _lastSyncDebug.xlsxProcesados : 0;
+      showToast(faltan > 0 ? `INVENTARIO INCOMPLETO: ${faltan} Excel no se pudieron leer. Sincroniza y genera de nuevo.` : `Inventario generado: ${rows.length} registro(s) (${sinCruce} con advertencia).`);
     }
 
     function setConnectionStatus(label, colorClass) {
@@ -1821,16 +1835,16 @@
     }
 
     function exportCurrentSheetJSON() {
-      const safeName = String(currentSheetName || "plano").replace(/[^a-zA-Z0-9_-]+/g, "_");
+      const baseName = String(currentSheetName || "plano").replace(/\.(png|jpe?g)$/i, "").replace(/[\\/:*?"<>|]+/g, "_");
       const jsonStr = JSON.stringify(currentHotspots, null, 2);
       const blob = new Blob([jsonStr], { type: "application/json" });
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
-      a.download = `hotspots_${safeName}.json`;
+      a.download = `${baseName}.json`;
       a.click();
       URL.revokeObjectURL(url);
-      showToast(`Exportado hotspots_${safeName}.json`);
+      showToast(`Exportado ${baseName}.json`);
     }
 
     function triggerFileDownload(blobOrUrl, filename) {
